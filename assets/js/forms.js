@@ -43,6 +43,30 @@
     track( form ? form.dataset.formType : 'site', 'call', 0 );
   }, true );
 
+
+  /* ── Invisible characters in phone fields ──
+     Some keyboards and some copy-paste wrap a number in bidi marks or
+     zero-width spaces. They look like nothing, they count as nothing, and
+     GoHighLevel rejected a real lead over them ("Invalid country calling
+     code"). Cleaned here as a convenience; the server cleans it properly. */
+  const CFTG_INVISIBLE = /[­​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
+  function cftgCleanPhone( v ) {
+    return String( v == null ? '' : v ).replace( CFTG_INVISIBLE, '' ).replace( /[  ]/g, ' ' ).trim();
+  }
+  function cftgWatchPhones( root ) {
+    const scrub = e => {
+      const el = e.target;
+      if ( ! el || el.tagName !== 'INPUT' ) return;
+      if ( el.type !== 'tel' && el.name !== 'phone' ) return;
+      const cleaned = cftgCleanPhone( el.value );
+      if ( cleaned !== el.value ) el.value = cleaned;
+    };
+    root.addEventListener( 'input', scrub );
+    root.addEventListener( 'change', scrub );
+    /* paste lands in the field after this tick */
+    root.addEventListener( 'paste', e => setTimeout( () => scrub( e ), 0 ) );
+  }
+
   class CftgForm {
     constructor( wrap ) {
       this.wrap     = wrap;
@@ -56,6 +80,7 @@
       this.errorEl   = wrap.querySelector( '.cftg-error-msg' );
 
       this._bind();
+      cftgWatchPhones( this.wrap );
       this._refresh();
 
       /* Funnel: form rendered = landing page visit.
@@ -142,6 +167,7 @@
       /* GHL rejects the whole lead if the phone isn't a real number */
       for ( const inp of step.querySelectorAll( 'input[name="phone"]' ) ) {
         if ( inp.offsetParent === null || ! inp.value.trim() ) continue;
+        inp.value = cftgCleanPhone( inp.value );
         const digits = inp.value.replace( /\D/g, '' );
         if ( digits.length < 10 || digits.length > 15 ) {
           this._showError( 'Please enter a valid phone number, like 613-555-0123.' );

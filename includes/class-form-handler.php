@@ -15,6 +15,8 @@ class CFTG_Form_Handler {
         /* Funnel tracking — fire-and-forget from forms.js */
         add_action( 'wp_ajax_cftg_track',             [ $this, 'handle_track' ] );
         add_action( 'wp_ajax_nopriv_cftg_track',      [ $this, 'handle_track' ] );
+        /* Final failure after the background retries gave up */
+        add_action( 'cftg_ghl_failed_finally',        [ $this, 'handle_failed_finally' ], 10, 3 );
     }
 
     /* ── Record a funnel event ──
@@ -121,13 +123,15 @@ class CFTG_Form_Handler {
         }
 
         /* Save entry locally before calling GHL so we never lose a lead */
-        $form_data = $this->entry_data_from_post( $type );
+        $typed_phone = sanitize_text_field( (string) ( $_POST['phone'] ?? '' ) );
+        $form_data   = $this->entry_data_from_post( $type );
         $entry_id  = CFTG_Entries::insert( [
             'form_type'  => $type,
             'first_name' => $payload['firstName']  ?? '',
             'last_name'  => $payload['lastName']   ?? '',
             'email'      => $payload['email']      ?? '',
-            'phone'      => $payload['phone']      ?? '',
+            /* The entry keeps the number as typed — staff dial it, GHL does not. */
+            'phone'      => $typed_phone,
             'postal'     => $payload['postalCode'] ?? '',
             'tag'        => $payload['tags'][0]    ?? '',
             'data'       => $form_data,
@@ -140,21 +144,57 @@ class CFTG_Form_Handler {
         if ( ! empty( $payload['email'] ) && ! is_email( $payload['email'] ) ) {
             unset( $payload['email'] );
         }
+        /* Same for a number that could not be read at all: better no phone
+           than a value GHL rejects the whole contact over. */
+        if ( isset( $payload['phone'] ) && $payload['phone'] === '' ) {
+            unset( $payload['phone'] );
+        }
 
         $ghl    = new CFTG_GHL_API();
         $result = $ghl->upsert_contact( $payload );
 
-        /* Same for a phone GHL can't parse: resend without it (matched by email). */
-        if ( ! $result['success'] && ! empty( $payload['phone'] ) && ! empty( $payload['email'] )
-             && stripos( $result['message'] ?? '', 'phone' ) !== false ) {
-            unset( $payload['phone'] );
-            $result = $ghl->upsert_contact( $payload );
+        /* A rejected contact, salvaged by field rather than by wording.
+           The old version only retried when GHL's message mentioned "phone";
+           entry 5138 came back "Invalid country calling code" and was lost.
+           Now any rejection of the contact itself (400/422) is retried:
+           first without the phone, then without the email. A contact with
+           neither is never sent, and auth, rate-limit and server errors are
+           left to the background retry instead. */
+        $dropped_phone = false;
+        if ( ! $result['success'] && in_array( (int) ( $result['http'] ?? 0 ), [ 400, 422 ], true ) ) {
+            if ( ! empty( $payload['phone'] ) && ! empty( $payload['email'] ) ) {
+                $without_phone = $payload;
+                unset( $without_phone['phone'] );
+                $retry = $ghl->upsert_contact( $without_phone );
+                if ( $retry['success'] ) {
+                    $payload       = $without_phone;
+                    $result        = $retry;
+                    $dropped_phone = true;
+                }
+            }
+            /* Still rejected (or there was no email to fall back on): try the
+               other way round, phone only. */
+            if ( ! $result['success'] && ! empty( $payload['phone'] ) && ! empty( $payload['email'] ) ) {
+                $without_email = $payload;
+                unset( $without_email['email'] );
+                $retry = $ghl->upsert_contact( $without_email );
+                if ( $retry['success'] ) {
+                    $payload = $without_email;
+                    $result  = $retry;
+                }
+            }
         }
 
         /* Returning contact: re-add the form tag so "tag added" workflows fire */
         $retag_result = null;
         if ( $result['success'] && empty( $result['is_new'] ) && ! empty( $result['contact_id'] ) && ! empty( $payload['tags'] ) ) {
             $retag_result = $ghl->retag( $result['contact_id'], $payload['tags'] );
+        }
+
+        /* The number was dropped to get the contact in, so put what the
+           visitor typed where the team will see it. */
+        if ( $dropped_phone && $result['success'] && ! empty( $result['contact_id'] ) && $typed_phone !== '' ) {
+            $ghl->add_note( $result['contact_id'], "Phone as typed on the website: {$typed_phone}\n(GoHighLevel rejected this number, so the contact was saved without it.)" );
         }
 
         /* Vehicle quotes: write every answer onto the contact as a note, so the
@@ -172,9 +212,20 @@ class CFTG_Form_Handler {
         $form_data['_ghl_http']     = $result['http']     ?? 0;
         if ( $retag_result !== null ) {
             $form_data['_ghl_retag_http'] = $retag_result['http'];
+            if ( ! empty( $retag_result['success'] ) ) $form_data['_ghl_retagged'] = 1;
         }
         if ( $note_result !== null ) {
             $form_data['_ghl_note_http'] = $note_result['http'] ?? 0;
+            if ( ! empty( $note_result['success'] ) ) $form_data['_ghl_noted'] = 1;
+        }
+
+        /* A timeout, a rate limit or a 5xx means "not now". Keep the payload
+           and try again in the background rather than losing the lead or
+           making the visitor submit twice. */
+        $will_retry = false;
+        if ( ! $result['success'] && CFTG_GHL_Retry::is_temporary( $result ) ) {
+            $form_data  = CFTG_GHL_Retry::remember( $entry_id, $form_data, $payload, $type, $typed_phone );
+            $will_retry = CFTG_GHL_Retry::schedule( $entry_id, 0 );
         }
         global $wpdb;
         $wpdb->update(
@@ -187,24 +238,46 @@ class CFTG_Form_Handler {
 
         CFTG_Entries::update_ghl_status(
             $entry_id,
-            $result['success'] ? 'sent' : 'failed',
+            $result['success'] ? 'sent' : ( $will_retry ? 'retrying' : 'failed' ),
             $result['message'] ?? ''
         );
 
         /* Tell the team by email when a lead did not make it into GHL (or got
            in but its workflows can't fire), so someone can still call them.
            A mail problem must never fail the visitor's submission. */
-        if ( ! $result['success'] ) {
+        if ( ! $result['success'] && ! $will_retry ) {
             $this->send_failure_alert( $type, $entry_id, $form_data, 'Not sent to GoHighLevel — ' . ( $result['message'] ?? 'unknown error' ) );
         } elseif ( $retag_result !== null && empty( $retag_result['success'] ) ) {
             $this->send_failure_alert( $type, $entry_id, $form_data, 'Saved in GoHighLevel, but re-adding the form tag failed (HTTP ' . (int) $retag_result['http'] . '), so lead workflows probably did not run.' );
         }
 
-        if ( $result['success'] ) {
+        /* The lead is safely saved, so the visitor is done — whatever GHL
+           said. Showing an error here is what made people submit a second
+           time ("Sent x2"); the team is told by email instead, and temporary
+           failures are still being retried in the background. Only a failure
+           to save the entry itself is the visitor's problem. */
+        if ( $entry_id > 0 ) {
             wp_send_json_success( [ 'message' => 'Submitted successfully.' ] );
-        } else {
-            wp_send_json_error( [ 'message' => $result['message'] ?? 'Submission failed.' ] );
         }
+        wp_send_json_error( [ 'message' => 'Submission failed. Please try again or call us.' ] );
+    }
+
+    /* Final failure from the background retry: same email, same recipients,
+       built from the saved entry because there is no $_POST in cron. */
+    public function handle_failed_finally( array $entry, array $data, string $reason ): void {
+        $this->send_failure_alert(
+            (string) ( $entry['form_type'] ?? '' ),
+            (int) ( $entry['id'] ?? 0 ),
+            $data,
+            $reason,
+            [
+                'first_name' => $entry['first_name'] ?? '',
+                'last_name'  => $entry['last_name']  ?? '',
+                'phone'      => $entry['phone']      ?? '',
+                'email'      => $entry['email']      ?? '',
+                'postal'     => $entry['postal']     ?? '',
+            ]
+        );
     }
 
     /* ── Email the team about a lead that needs a manual follow-up ──
@@ -212,12 +285,12 @@ class CFTG_Form_Handler {
        empty falls back to the site admin email. Uses the entry as saved, so
        the email shows exactly what the visitor typed (even an invalid email
        that was stripped before sending to GHL). */
-    private function send_failure_alert( string $type, int $entry_id, array $form_data, string $reason ): void {
+    private function send_failure_alert( string $type, int $entry_id, array $form_data, string $reason, ?array $fields = null ): void {
         try {
             $to = array_values( array_filter( array_map( 'trim', explode( ',', get_option( 'cftg_alert_emails', '' ) ) ), 'is_email' ) );
             if ( ! $to ) $to = [ get_option( 'admin_email' ) ];
 
-            $f      = $this->clean( $_POST );
+            $f      = $fields ?? $this->clean( $_POST );
             $name   = trim( ( $f['first_name'] ?? '' ) . ' ' . ( $f['last_name'] ?? '' ) ) ?: 'Unknown name';
             $labels = [
                 'bin_estimate'     => 'Bin Estimate',
@@ -306,7 +379,7 @@ class CFTG_Form_Handler {
             'firstName'   => $f['first_name'] ?? '',
             'lastName'    => $f['last_name']  ?? '',
             'email'       => $f['email']      ?? '',
-            'phone'       => $f['phone']      ?? '',
+            'phone'       => cftg_normalize_phone( $f['phone'] ?? '' ),
             'postalCode'  => $f['postal']     ?? '',
             'tags'        => [ 'CFT - Bin Estimate' ],
             'source'      => 'CFT Bin Estimate Form',
@@ -340,7 +413,7 @@ class CFTG_Form_Handler {
             'firstName'    => $f['first_name'] ?? '',
             'lastName'     => $f['last_name']  ?? '',
             'email'        => $f['email']      ?? '',
-            'phone'        => $f['phone']      ?? '',
+            'phone'        => cftg_normalize_phone( $f['phone'] ?? '' ),
             'postalCode'   => $f['postal']     ?? '',
             'tags'         => [ 'CFT - Scrap Metal' ],
             'source'       => 'CFT Scrap Metal Form',
@@ -377,7 +450,7 @@ class CFTG_Form_Handler {
             'firstName'    => $f['first_name'] ?? '',
             'lastName'     => $f['last_name']  ?? '',
             'email'        => $f['email']      ?? '',
-            'phone'        => $f['phone']      ?? '',
+            'phone'        => cftg_normalize_phone( $f['phone'] ?? '' ),
             'postalCode'   => $f['postal']     ?? '',
             'tags'         => [ 'CFT - Vehicle Quote' ],
             'source'       => 'CFT Vehicle Quote Form',

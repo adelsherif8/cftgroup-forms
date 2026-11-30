@@ -142,3 +142,74 @@ function cftg_section_styles( $form_type ) {
     'overlay' => "background:linear-gradient(to right,{$l_rgba},{$r_rgba});",
   ];
 }
+
+/* ── Phone → E.164, or '' when there is no usable number ──────
+   A real lead was lost because the browser wrapped a perfectly good +1 number
+   in invisible bidi marks (U+202A … U+202C) and GoHighLevel answered
+   "Invalid country calling code". Nothing visible was wrong with it.
+
+   Everything the visitor cannot see is removed first, then the number is
+   rebuilt from its digits. Returns '' rather than a guess, so a junk value is
+   left out of the payload instead of poisoning the whole contact. The entry
+   always keeps what was actually typed. */
+function cftg_normalize_phone( $raw ): string {
+    $s = (string) $raw;
+    if ( trim( $s ) === '' ) return '';
+
+    /* Invalid UTF-8 makes every /u pattern below return null, so fall back to
+       plain ASCII before doing anything else. */
+    if ( ! preg_match( '//u', $s ) ) {
+        $s = (string) preg_replace( '/[^\x20-\x7E]/', '', $s );
+        if ( $s === '' ) return '';
+    }
+
+    /* Invisible characters: bidi embedding and isolates (U+202A-202E,
+       U+2066-2069), zero-width spaces and marks (U+200B-200F), BOM (U+FEFF),
+       soft hyphen (U+00AD) and any other control or format character. */
+    $out = preg_replace( '/[\p{Cc}\p{Cf}]/u', '', $s );
+    if ( $out !== null ) $s = $out;
+
+    /* Every flavour of non-breaking or exotic space → a plain space. */
+    $out = preg_replace( '/[\x{00A0}\x{1680}\x{2000}-\x{200A}\x{202F}\x{205F}\x{3000}]/u', ' ', $s );
+    if ( $out !== null ) $s = $out;
+
+    /* Full-width digits and plus (phones pasted from some keyboards). */
+    $s = strtr( $s, [
+        '＋' => '+', '０' => '0', '１' => '1', '２' => '2', '３' => '3', '４' => '4',
+        '５' => '5', '６' => '6', '７' => '7', '８' => '8', '９' => '9',
+    ] );
+
+    /* An extension must not join the number: "555-0123 ext 4" is not an
+       11-digit number. Only treated as an extension once a plausible number
+       already sits in front of it, so "fax 6135550123" keeps its digits. */
+    if ( preg_match( '/^(.*?)\s*(?:ext\.?|extension|x|#)\s*\d{1,6}\s*$/iu', $s, $m ) ) {
+        $before = (string) preg_replace( '/\D+/', '', $m[1] );
+        if ( strlen( $before ) >= 7 ) $s = $m[1];
+    }
+
+    /* "+" is only meaningful at the front — after the invisible characters
+       are gone, which is exactly what went wrong with entry 5138. */
+    $plus   = ( substr( ltrim( $s ), 0, 1 ) === '+' );
+    $digits = (string) preg_replace( '/\D+/', '', $s );
+    if ( $digits === '' ) return '';
+
+    /* 00 is the international prefix dialled outside North America. */
+    if ( ! $plus && substr( $digits, 0, 2 ) === '00' ) {
+        $digits = substr( $digits, 2 );
+        $plus   = true;
+    }
+
+    if ( ! $plus ) {
+        if ( strlen( $digits ) === 10 ) {
+            $digits = '1' . $digits;                      /* local North American */
+        } elseif ( strlen( $digits ) === 11 && $digits[0] === '1' ) {
+            /* already 1XXXXXXXXXX */
+        }
+    }
+
+    /* Anything outside E.164's own limits is not a phone number. */
+    $len = strlen( $digits );
+    if ( $len < 10 || $len > 15 ) return '';
+
+    return '+' . $digits;
+}

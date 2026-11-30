@@ -23,6 +23,7 @@ require_once CFTG_DIR . 'includes/helpers.php';
 require_once CFTG_DIR . 'includes/class-ghl-api.php';
 require_once CFTG_DIR . 'includes/class-entries.php';
 require_once CFTG_DIR . 'includes/class-funnel.php';
+require_once CFTG_DIR . 'includes/class-ghl-retry.php';
 require_once CFTG_DIR . 'includes/class-form-handler.php';
 require_once CFTG_DIR . 'includes/class-updater.php';
 require_once CFTG_DIR . 'admin/admin-page.php';
@@ -50,6 +51,9 @@ add_action( 'plugins_loaded', function() {
     $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '_transient_cftg_rl_%' OR option_name LIKE '_transient_timeout_cftg_rl_%'" );
     update_option( 'cftg_rl_cleared_175', 1 );
 } );
+
+/* ── Background retry for leads GoHighLevel could not take yet ── */
+CFTG_GHL_Retry::init();
 
 /* ── Auto-updater (checks GitHub releases) ────────────────── */
 new CFTG_Updater( CFTG_GITHUB_REPO, __FILE__, CFTG_VERSION );

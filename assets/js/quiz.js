@@ -24,6 +24,30 @@
     } catch ( e ) { return 'cftg-anon'; }
   }
 
+
+  /* ── Invisible characters in phone fields ──
+     Some keyboards and some copy-paste wrap a number in bidi marks or
+     zero-width spaces. They look like nothing, they count as nothing, and
+     GoHighLevel rejected a real lead over them ("Invalid country calling
+     code"). Cleaned here as a convenience; the server cleans it properly. */
+  const CFTG_INVISIBLE = /[­​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
+  function cftgCleanPhone( v ) {
+    return String( v == null ? '' : v ).replace( CFTG_INVISIBLE, '' ).replace( /[  ]/g, ' ' ).trim();
+  }
+  function cftgWatchPhones( root ) {
+    const scrub = e => {
+      const el = e.target;
+      if ( ! el || el.tagName !== 'INPUT' ) return;
+      if ( el.type !== 'tel' && el.name !== 'phone' ) return;
+      const cleaned = cftgCleanPhone( el.value );
+      if ( cleaned !== el.value ) el.value = cleaned;
+    };
+    root.addEventListener( 'input', scrub );
+    root.addEventListener( 'change', scrub );
+    /* paste lands in the field after this tick */
+    root.addEventListener( 'paste', e => setTimeout( () => scrub( e ), 0 ) );
+  }
+
   class Quiz {
     constructor( wrap ) {
       this.wrap     = wrap;
@@ -42,6 +66,7 @@
       wrap.querySelectorAll( '.cftg-loaded-at' ).forEach( el => el.value = Math.floor( Date.now() / 1000 ) );
 
       this._bind();
+      cftgWatchPhones( this.wrap );
       this._initPhone();
       this._restore();
       this._show( this.current );
@@ -240,7 +265,12 @@
         data.append( 'form_type', this.formType );
         this.wrap.querySelectorAll( 'input, select, textarea' ).forEach( el => {
           if ( ! el.name ) return;
-          if ( el.type === 'tel' && this.iti ) { data.set( el.name, this.iti.getNumber() || el.value ); }
+          if ( el.type === 'tel' ) {
+            /* iti.getNumber() is empty until the field is valid, and the raw
+               fallback is where the invisible characters got through. */
+            const typed = cftgCleanPhone( el.value );
+            data.set( el.name, ( this.iti && this.iti.getNumber() ) || typed );
+          }
           else { data.set( el.name, el.value ); }
         } );
         this._appendUtms( data );
