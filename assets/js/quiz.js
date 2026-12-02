@@ -274,6 +274,7 @@
           else { data.set( el.name, el.value ); }
         } );
         this._appendUtms( data );
+        try { data.set( 'src', sessionStorage.getItem( 'lead_src' ) || '' ); } catch ( e ) {} /* traffic source of this visit */
         return fetch( cftgData.ajaxUrl, { method: 'POST', body: data } );
       } )
         .then( r => r.json() )

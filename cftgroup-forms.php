@@ -20,6 +20,7 @@ define( 'CFTG_GITHUB_REPO', 'adelsherif8/cftgroup-forms' );
 
 /* ── Includes ─────────────────────────────────────────────── */
 require_once CFTG_DIR . 'includes/helpers.php';
+require_once CFTG_DIR . 'includes/lead-source.php';
 require_once CFTG_DIR . 'includes/class-ghl-api.php';
 require_once CFTG_DIR . 'includes/class-entries.php';
 require_once CFTG_DIR . 'includes/class-funnel.php';

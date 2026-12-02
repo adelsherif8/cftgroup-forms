@@ -125,6 +125,7 @@ class CFTG_Form_Handler {
         /* Save entry locally before calling GHL so we never lose a lead */
         $typed_phone = sanitize_text_field( (string) ( $_POST['phone'] ?? '' ) );
         $form_data   = $this->entry_data_from_post( $type );
+        $form_data   = array_merge( $form_data, cftg_lead_src() ); /* this visit's traffic source wins */
         $entry_id  = CFTG_Entries::insert( [
             'form_type'  => $type,
             'first_name' => $payload['firstName']  ?? '',
