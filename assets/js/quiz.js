@@ -13,6 +13,19 @@
     'utmkeyword_custom',  'utmterm_custom',    'gclid_custom'
   ];
 
+  /* ── Claude Bridge visit tracker ──
+     window.cbTrack exists only when the bridge put it on the page. Every
+     call is guarded and swallowed: tracking must never touch the quiz. */
+  function cbDef( layout ) {
+    try { return ( window.cftgData && cftgData.cbForms && cftgData.cbForms[ layout ] ) || null; } catch ( e ) { return null; }
+  }
+  function cb( ev, data ) {
+    try { if ( window.cbTrack ) window.cbTrack( ev, data ); } catch ( e ) {}
+  }
+  function cbSid() {
+    try { return window.cbSid ? String( window.cbSid() || '' ) : ''; } catch ( e ) { return ''; }
+  }
+
   function sessionId() {
     try {
       let id = localStorage.getItem( 'cftg_session_id' );
@@ -64,6 +77,27 @@
       this.errorEl  = wrap.querySelector( '.qz-error' );
 
       wrap.querySelectorAll( '.cftg-loaded-at' ).forEach( el => el.value = Math.floor( Date.now() / 1000 ) );
+
+      const def    = cbDef( 'quiz:' + this.formType );
+      this.cbVer   = def ? def.ver : '';
+      this.cbSteps = def ? def.steps : {};
+      cb( 'form_view', { form: this.formType, ver: this.cbVer } );
+
+      /* First interaction = started (also feeds the plugin's own funnel,
+         once per browser session, like the standard forms do) */
+      const firstTouch = () => {
+        wrap.removeEventListener( 'click',   firstTouch );
+        wrap.removeEventListener( 'focusin', firstTouch );
+        cb( 'form_start', { form: this.formType, ver: this.cbVer } );
+        try {
+          if ( ! sessionStorage.getItem( 'cftg_started_' + this.formType ) ) {
+            sessionStorage.setItem( 'cftg_started_' + this.formType, '1' );
+            this._track( 'start', 0 );
+          }
+        } catch ( err ) { this._track( 'start', 0 ); }
+      };
+      wrap.addEventListener( 'click',   firstTouch );
+      wrap.addEventListener( 'focusin', firstTouch );
 
       this._bind();
       cftgWatchPhones( this.wrap );
@@ -119,15 +153,26 @@
     }
     _clearSave() { try { localStorage.removeItem( this._saveKey ); } catch ( e ) {} }
 
+    _cbKey( n ) {
+      return ( this.cbSteps && this.cbSteps[ n ] ) || ( 'step_' + n );
+    }
+    /* Option values only, never typed text */
+    _cbAnswer( n, answer ) {
+      if ( ! answer ) return;
+      cb( 'answer', { form: this.formType, ver: this.cbVer, step: this._cbKey( n ), step_n: n, answer: answer } );
+    }
+
     _track( event, step ) {
-      const d = new FormData();
-      d.append( 'action', 'cftg_track' );
-      d.append( 'session', sessionId() );
-      d.append( 'form_type', this.formType );
-      d.append( 'event', event );
-      d.append( 'step', String( step || 0 ) );
-      d.append( 'page_url', window.location.origin + window.location.pathname );
-      fetch( cftgData.ajaxUrl, { method: 'POST', body: d, keepalive: true } ).catch( () => {} );
+      try {
+        const d = new FormData();
+        d.append( 'action', 'cftg_track' );
+        d.append( 'session', sessionId() );
+        d.append( 'form_type', this.formType );
+        d.append( 'event', event );
+        d.append( 'step', String( step || 0 ) );
+        d.append( 'page_url', window.location.origin + window.location.pathname );
+        fetch( cftgData.ajaxUrl, { method: 'POST', body: d, keepalive: true } ).catch( () => {} );
+      } catch ( e ) {}
     }
 
     _show( n ) {
@@ -140,6 +185,8 @@
         this.progPct.textContent  = Math.round( ( n / this.total ) * 100 ) + '%';
         this.progFill.style.width = ( n / this.total ) * 100 + '%';
         if ( ! this._seen.has( n ) ) { this._seen.add( n ); this._track( 'step', n ); }
+        /* Visit tracker: every time a step is reached, going back included */
+        cb( 'step', { form: this.formType, ver: this.cbVer, step: this._cbKey( n ), step_n: n } );
         this._save();
         /* Autofocus first visible text input for faster completion */
         const firstInput = this.wrap.querySelector( '.qz-step[data-step="' + n + '"] input:not([type=hidden]):not([type=radio])' );
@@ -175,11 +222,24 @@
       return true;
     }
 
-    _error( msg )   { if ( this.errorEl ) { this.errorEl.textContent = msg; this.errorEl.style.display = 'block'; } }
+    _error( msg )   {
+      if ( this.errorEl ) { this.errorEl.textContent = msg; this.errorEl.style.display = 'block'; }
+      /* Validation errors and failed submits alike; the message is ours */
+      cb( 'error', { form: this.formType, ver: this.cbVer, step: this._cbKey( Math.max( 1, Math.min( this.current, this.total ) ) ), error: msg } );
+    }
     _clearError()   { if ( this.errorEl ) { this.errorEl.style.display = 'none'; } }
 
     next() {
       if ( ! this._validate() ) return;
+      /* Multi-select steps are answered when they are left, all picks at once */
+      try {
+        const step  = this.wrap.querySelector( '.qz-step[data-step="' + this.current + '"]' );
+        const multi = step && step.querySelector( '.qz-option[data-multi]' );
+        if ( multi ) {
+          const h = this.wrap.querySelector( 'input[type="hidden"][name="' + multi.dataset.name + '"]' );
+          if ( h && h.value ) this._cbAnswer( this.current, h.value );
+        }
+      } catch ( e ) {}
       if ( this.current < this.total ) { this.current++; this._show( this.current ); }
     }
     back() {
@@ -215,6 +275,10 @@
       opt.parentElement.querySelectorAll( '.qz-option' ).forEach( o => o.classList.remove( 'selected' ) );
       opt.classList.add( 'selected' );
       this._setHidden( name, value );
+      try {
+        const st = opt.closest( '.qz-step' );
+        this._cbAnswer( st ? parseInt( st.dataset.step, 10 ) : this.current, value );
+      } catch ( e ) {}
 
       const reveal = opt.dataset.reveal;
       const step   = opt.closest( '.qz-step' );
@@ -274,6 +338,8 @@
           else { data.set( el.name, el.value ); }
         } );
         this._appendUtms( data );
+        /* Visit id + form version, so the server can close the visit with the entry */
+        try { data.set( 'cb_sid', cbSid() ); data.set( 'cb_ver', this.cbVer || '' ); } catch ( e ) {}
         try { data.set( 'src', sessionStorage.getItem( 'lead_src' ) || '' ); } catch ( e ) {} /* traffic source of this visit */
         return fetch( cftgData.ajaxUrl, { method: 'POST', body: data } );
       } )

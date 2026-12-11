@@ -66,14 +66,29 @@ class CFTG_Form_Handler {
 
         /* 1. Honeypot — bots fill this, humans don't */
         if ( ! empty( $_POST['website'] ) ) {
+            $this->track_spam( 'honeypot' );
             wp_send_json_error( [ 'message' => 'Spam detected.' ], 403 );
         }
 
         /* 2. Timing — must be at least 3 seconds after page load */
         $loaded_at = intval( $_POST['loaded_at'] ?? 0 );
         if ( $loaded_at > 0 && ( time() - $loaded_at ) < 3 ) {
+            $this->track_spam( 'too_fast' );
             wp_send_json_error( [ 'message' => 'Please slow down.' ], 429 );
         }
+    }
+
+    /* Visit tracker (Claude Bridge): this visit was blocked as spam. */
+    private function track_spam( string $reason ): void {
+        if ( ! function_exists( 'cftg_cb_event' ) ) return;
+        $form = sanitize_key( $_POST['form_type'] ?? '' );
+        cftg_cb_event( [
+            'sid'  => cftg_cb_sid(),
+            'ev'   => 'spam',
+            'form' => $form,
+            'ver'  => $form !== '' ? cftg_cb_post_ver( $form ) : '',
+            'spam' => $reason,
+        ] );
     }
 
     private function get_ip(): string {
@@ -242,6 +257,20 @@ class CFTG_Form_Handler {
             $result['success'] ? 'sent' : ( $will_retry ? 'retrying' : 'failed' ),
             $result['message'] ?? ''
         );
+
+        /* Visit tracker (Claude Bridge): close the visit with the entry and
+           what GoHighLevel said. No lead details, only ids and the error. */
+        if ( function_exists( 'cftg_cb_event' ) ) {
+            cftg_cb_event( [
+                'sid'      => cftg_cb_sid(),
+                'ev'       => 'submit',
+                'form'     => $type,
+                'ver'      => cftg_cb_post_ver( $type ),
+                'entry_id' => (string) $entry_id,
+                'ghl_id'   => $result['success'] ? (string) ( $result['contact_id'] ?? '' ) : '',
+                'error'    => $result['success'] ? '' : (string) ( $result['message'] ?? 'GoHighLevel error' ),
+            ] );
+        }
 
         /* Tell the team by email when a lead did not make it into GHL (or got
            in but its workflows can't fire), so someone can still call them.

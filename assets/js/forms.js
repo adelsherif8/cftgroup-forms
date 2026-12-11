@@ -32,6 +32,20 @@
     } catch ( e ) {}
   }
 
+  /* ── Claude Bridge visit tracker ──
+     window.cbTrack exists only when the bridge put it on the page (it is
+     off for logged-in editors). Every call is guarded and swallowed: a
+     tracking problem must never touch the form. */
+  function cbDef( layout ) {
+    try { return ( window.cftgData && cftgData.cbForms && cftgData.cbForms[ layout ] ) || null; } catch ( e ) { return null; }
+  }
+  function cb( ev, data ) {
+    try { if ( window.cbTrack ) window.cbTrack( ev, data ); } catch ( e ) {}
+  }
+  function cbSid() {
+    try { return window.cbSid ? String( window.cbSid() || '' ) : ''; } catch ( e ) { return ''; }
+  }
+
   /* ── Phone clicks ──
      Most visitors on a phone call rather than fill anything in, so a tap on a
      tel: link is a conversion too. Tracked on every page, form or not, and
@@ -79,9 +93,16 @@
       this.progPct   = wrap.querySelector( '.cftg-pct-label' );
       this.errorEl   = wrap.querySelector( '.cftg-error-msg' );
 
+      const def    = cbDef( 'form:' + this.formType );
+      this.cbVer   = def ? def.ver : '';
+      this.cbSteps = def ? def.steps : {};
+
       this._bind();
       cftgWatchPhones( this.wrap );
       this._refresh();
+
+      /* Visit tracker: shown on this page load (every load, no de-dupe) */
+      cb( 'form_view', { form: this.formType, ver: this.cbVer } );
 
       /* Funnel: form rendered = landing page visit.
          Step 1 fires only when the user actually engages (focus or click). */
@@ -94,6 +115,8 @@
             track( this.formType, 'start', 0 );
           }
         } catch ( err ) { track( this.formType, 'start', 0 ); }
+        cb( 'form_start', { form: this.formType, ver: this.cbVer } );
+        this._cbStep( 1 );
         this._trackStep( 1 );
         this.wrap.removeEventListener( 'focusin', firstStep );
         this.wrap.removeEventListener( 'click',   firstStep );
@@ -102,6 +125,20 @@
       this.wrap.addEventListener( 'focusin', firstStep );
       this.wrap.addEventListener( 'click',   firstStep );
       this.wrap.addEventListener( 'change',  firstStep );
+    }
+
+    /* ── Visit tracker helpers ── */
+    _cbKey( n ) {
+      return ( this.cbSteps && this.cbSteps[ n ] ) || ( 'step_' + n );
+    }
+    /* Every time a step is reached, going back included */
+    _cbStep( n ) {
+      cb( 'step', { form: this.formType, ver: this.cbVer, step: this._cbKey( n ), step_n: n } );
+    }
+    /* What was picked on a choice step. Option values only, never typed text. */
+    _cbAnswer( n, answer ) {
+      if ( ! answer ) return;
+      cb( 'answer', { form: this.formType, ver: this.cbVer, step: this._cbKey( n ), step_n: n, answer: answer } );
     }
 
     _trackStep( n ) {
@@ -130,8 +167,15 @@
     next() {
       if ( ! this._validate() ) return;
       if ( this.current < this.total ) {
+        /* Checkbox steps are answered when they are left, all picks at once */
+        try {
+          const step = this.wrap.querySelector( `.cftg-step[data-step="${ this.current }"]` );
+          const picked = step ? Array.from( step.querySelectorAll( '.cftg-grid input[type="checkbox"]:checked' ) ).map( c => c.value ) : [];
+          if ( picked.length ) this._cbAnswer( this.current, picked.join( ', ' ) );
+        } catch ( e ) {}
         this.current++;
         this._refresh();
+        this._cbStep( this.current );
         this._trackStep( this.current );
         this._scrollTop();
       }
@@ -141,6 +185,7 @@
       if ( this.current > 1 ) {
         this.current--;
         this._refresh();
+        this._cbStep( this.current );
         this._scrollTop();
       }
     }
@@ -210,6 +255,8 @@
 
     _showError( msg ) {
       if ( this.errorEl ) { this.errorEl.textContent = msg; this.errorEl.style.display = 'block'; }
+      /* Validation errors and failed submits alike. The message is ours, never the visitor's input. */
+      cb( 'error', { form: this.formType, ver: this.cbVer, step: this._cbKey( Math.min( this.current, this.total ) ), error: msg } );
     }
     _clearError() {
       if ( this.errorEl ) { this.errorEl.textContent = ''; this.errorEl.style.display = 'none'; }
@@ -246,6 +293,8 @@
         } );
 
         appendUtms( data );
+        /* Visit id + form version, so the server can close the visit with the entry */
+        try { data.set( 'cb_sid', cbSid() ); data.set( 'cb_ver', this.cbVer || '' ); } catch ( e ) {}
         try { data.set( 'src', sessionStorage.getItem( 'lead_src' ) || '' ); } catch ( e ) {} /* traffic source of this visit */
 
         return fetch( cftgData.ajaxUrl, { method: 'POST', body: data } );
@@ -277,6 +326,14 @@
 
       this.wrap.addEventListener( 'change', e => {
         const el = e.target;
+
+        /* Visit tracker: a radio pick is the answer to its step */
+        if ( el.type === 'radio' && el.checked ) {
+          try {
+            const st = el.closest( '.cftg-step' );
+            this._cbAnswer( st ? parseInt( st.dataset.step, 10 ) : this.current, el.value );
+          } catch ( err ) {}
+        }
 
         /* Parts-missing toggle — show conditional; auto-advance only on "No" */
         if ( el.classList.contains( 'cftg-toggle-missing' ) ) {

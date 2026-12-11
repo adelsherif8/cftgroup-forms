@@ -52,7 +52,11 @@ grep -q "CFTG_VERSION',     '$VERSION'" "$MAIN_FILE" || die "The CFTG_VERSION co
 echo "✓ Bumped version to $VERSION"
 
 git add "$MAIN_FILE"
-git commit -q -m "Release v$VERSION"
+# The version may already be bumped in the work being released; then there is
+# nothing to commit and the tag goes on the current commit.
+if ! git diff --cached --quiet; then
+  git commit -q -m "Release v$VERSION"
+fi
 git tag "v$VERSION"
 
 # ── Push, and say so honestly if it fails ────────────────────────

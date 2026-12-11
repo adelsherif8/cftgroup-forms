@@ -7,6 +7,13 @@ function cftg_handle_save_settings() {
   if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Unauthorized' );
   check_admin_referer( 'cftg_save_settings' );
 
+  /* Snapshot first, so the save can describe itself in the change history
+     (Claude Bridge). Never allowed to stop the save. */
+  $ch_before = [];
+  if ( function_exists( 'cftg_ch_settings_snapshot' ) ) {
+    try { $ch_before = cftg_ch_settings_snapshot(); } catch ( \Throwable $e ) { $ch_before = []; }
+  }
+
   /* GHL + custom field text options */
   $text_fields = [
     'cftg_ghl_api_key', 'cftg_ghl_location_id',
@@ -55,6 +62,10 @@ function cftg_handle_save_settings() {
         'scrap_price_list_url' => esc_url_raw( $v['scrap_price_list_url'] ?? '' ),
       ] );
     }
+  }
+
+  if ( $ch_before && function_exists( 'cftg_ch_log_settings_diff' ) ) {
+    try { cftg_ch_log_settings_diff( $ch_before, cftg_ch_settings_snapshot() ); } catch ( \Throwable $e ) {}
   }
 
   wp_redirect( admin_url( 'admin.php?page=cftg-settings&saved=1&tab=' . sanitize_key( $_POST['tab'] ?? 'connection' ) ) );

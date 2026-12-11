@@ -3,7 +3,7 @@
  * Plugin Name:  CFT Group Forms
  * Plugin URI:   https://upwork.com/freelancers/adelsherif8
  * Description:  Multi-step quote forms (Bin Estimate, Scrap Metal, Vehicle Quote) with GoHighLevel CRM integration.
- * Version:      1.13.13
+ * Version:      1.13.14
  * Author:       Adel Emad
  * Author URI:   https://upwork.com/freelancers/adelsherif8
  * License:      GPL-2.0+
@@ -12,7 +12,7 @@
 
 if ( ! defined( 'ABSPATH' ) ) exit;
 
-define( 'CFTG_VERSION',     '1.13.13' );
+define( 'CFTG_VERSION',     '1.13.14' );
 define( 'CFTG_DIR',         plugin_dir_path( __FILE__ ) );
 define( 'CFTG_URL',         plugin_dir_url( __FILE__ ) );
 define( 'CFTG_BASENAME',    plugin_basename( __FILE__ ) );
@@ -21,6 +21,7 @@ define( 'CFTG_GITHUB_REPO', 'adelsherif8/cftgroup-forms' );
 /* ── Includes ─────────────────────────────────────────────── */
 require_once CFTG_DIR . 'includes/helpers.php';
 require_once CFTG_DIR . 'includes/lead-source.php';
+require_once CFTG_DIR . 'includes/cb-tracking.php';
 require_once CFTG_DIR . 'includes/class-ghl-api.php';
 require_once CFTG_DIR . 'includes/class-entries.php';
 require_once CFTG_DIR . 'includes/class-funnel.php';
@@ -29,6 +30,8 @@ require_once CFTG_DIR . 'includes/class-form-handler.php';
 require_once CFTG_DIR . 'includes/class-updater.php';
 require_once CFTG_DIR . 'admin/admin-page.php';
 require_once CFTG_DIR . 'admin/entries-page.php';
+require_once CFTG_DIR . 'admin/analytics-metrics.php';
+require_once CFTG_DIR . 'admin/change-history.php';
 require_once CFTG_DIR . 'admin/funnel-page.php';
 require_once CFTG_DIR . 'admin/instructions-page.php';
 
@@ -122,15 +125,17 @@ function cftg_enqueue_frontend() {
     wp_enqueue_style( 'cftg-quiz', CFTG_URL . 'assets/css/quiz.css', [ 'cftg-fa', 'cftg-iti' ], CFTG_VERSION );
     wp_enqueue_script( 'cftg-quiz', CFTG_URL . 'assets/js/quiz.js', [ 'cftg-iti' ], CFTG_VERSION, true );
 
-    wp_localize_script( 'cftg-forms', 'cftgData', [
+    /* Both scripts print a cftgData global and the later one wins, so they
+       carry the same keys. cbForms = step keys + form versions for the
+       Claude Bridge visit tracker. */
+    $data = [
         'ajaxUrl' => admin_url( 'admin-ajax.php' ),
         'nonce'   => wp_create_nonce( 'cftg_submit' ),
         'pageId'  => get_queried_object_id(),
-    ]);
-    wp_localize_script( 'cftg-quiz', 'cftgData', [
-        'ajaxUrl' => admin_url( 'admin-ajax.php' ),
-        'nonce'   => wp_create_nonce( 'cftg_submit' ),
-    ]);
+        'cbForms' => cftg_cb_client_defs(),
+    ];
+    wp_localize_script( 'cftg-forms', 'cftgData', $data );
+    wp_localize_script( 'cftg-quiz', 'cftgData', $data );
 }
 
 /* ── Admin assets ─────────────────────────────────────────── */
