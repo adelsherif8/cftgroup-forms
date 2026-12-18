@@ -81,6 +81,22 @@
     root.addEventListener( 'paste', e => setTimeout( () => scrub( e ), 0 ) );
   }
 
+  /* French text for forms shown with data-lang="fr" (see includes/i18n.php) */
+  const CFTG_FR = {
+    'Please fill in all required fields.': 'Veuillez remplir tous les champs obligatoires.',
+    'Please enter a valid phone number, like 613-555-0123.': 'Veuillez entrer un numéro de téléphone valide, comme 819-555-0123.',
+    'Please enter a valid email address, like name@example.com.': 'Veuillez entrer une adresse courriel valide, comme nom@exemple.com.',
+    'Please make a selection before continuing.': 'Veuillez faire un choix avant de continuer.',
+    'Please select at least one option.': 'Veuillez sélectionner au moins une option.',
+    'Something went wrong. Please try again.': "Une erreur s'est produite. Veuillez réessayer.",
+    'Network error. Please try again.': 'Erreur de connexion. Veuillez réessayer.',
+    'Submission failed. Please try again or call us.': "L'envoi a échoué. Veuillez réessayer ou nous appeler.",
+    'Please slow down.': 'Veuillez patienter un instant.',
+    'Security check failed.': 'La vérification de sécurité a échoué. Veuillez recharger la page.',
+    'Sending…': 'Envoi…',
+    'Submit': 'Envoyer',
+  };
+
   class CftgForm {
     constructor( wrap ) {
       this.wrap     = wrap;
@@ -253,8 +269,12 @@
       return true;
     }
 
+    _t( s ) {
+      return ( this.wrap.dataset.lang === 'fr' && CFTG_FR[ s ] ) || s;
+    }
+
     _showError( msg ) {
-      if ( this.errorEl ) { this.errorEl.textContent = msg; this.errorEl.style.display = 'block'; }
+      if ( this.errorEl ) { this.errorEl.textContent = this._t( msg ); this.errorEl.style.display = 'block'; }
       /* Validation errors and failed submits alike. The message is ours, never the visitor's input. */
       cb( 'error', { form: this.formType, ver: this.cbVer, step: this._cbKey( Math.min( this.current, this.total ) ), error: msg } );
     }
@@ -277,7 +297,7 @@
       if ( ! this._validate() ) return;
 
       const btn = this.wrap.querySelector( '.cftg-btn-submit' );
-      if ( btn ) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Sending…'; }
+      if ( btn ) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> ' + this._t( 'Sending…' ); }
 
       this._freshNonce().then( nonce => {
         const data = new FormData();
@@ -307,12 +327,12 @@
             this._refresh();
           } else {
             this._showError( res.data?.message || 'Something went wrong. Please try again.' );
-            if ( btn ) { btn.disabled = false; btn.innerHTML = 'Submit <i class="fa-solid fa-paper-plane"></i>'; }
+            if ( btn ) { btn.disabled = false; btn.innerHTML = this._t( 'Submit' ) + ' <i class="fa-solid fa-paper-plane"></i>'; }
           }
         } )
         .catch( () => {
           this._showError( 'Network error. Please try again.' );
-          if ( btn ) { btn.disabled = false; btn.innerHTML = 'Submit <i class="fa-solid fa-paper-plane"></i>'; }
+          if ( btn ) { btn.disabled = false; btn.innerHTML = this._t( 'Submit' ) + ' <i class="fa-solid fa-paper-plane"></i>'; }
         } );
     }
 

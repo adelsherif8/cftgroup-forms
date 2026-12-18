@@ -20,6 +20,7 @@ define( 'CFTG_GITHUB_REPO', 'adelsherif8/cftgroup-forms' );
 
 /* ── Includes ─────────────────────────────────────────────── */
 require_once CFTG_DIR . 'includes/helpers.php';
+require_once CFTG_DIR . 'includes/i18n.php';
 require_once CFTG_DIR . 'includes/lead-source.php';
 require_once CFTG_DIR . 'includes/cb-tracking.php';
 require_once CFTG_DIR . 'includes/class-ghl-api.php';
@@ -90,19 +91,16 @@ function cftg_shortcode_scrap_metal_quiz( $atts ) {
 }
 
 function cftg_shortcode_bin_estimate( $atts ) {
-    ob_start();
-    include CFTG_DIR . 'templates/form-bin-estimate.php';
-    return ob_get_clean();
+    /* French when lang="fr" or the page is under /fr/ (includes/i18n.php) */
+    return cftg_render_form( 'form-bin-estimate.php', $atts );
 }
 function cftg_shortcode_scrap_metal( $atts ) {
-    ob_start();
-    include CFTG_DIR . 'templates/form-scrap-metal.php';
-    return ob_get_clean();
+    /* French when lang="fr" or the page is under /fr/ (includes/i18n.php) */
+    return cftg_render_form( 'form-scrap-metal.php', $atts );
 }
 function cftg_shortcode_vehicle_quote( $atts ) {
-    ob_start();
-    include CFTG_DIR . 'templates/form-vehicle-quote.php';
-    return ob_get_clean();
+    /* French when lang="fr" or the page is under /fr/ (includes/i18n.php) */
+    return cftg_render_form( 'form-vehicle-quote.php', $atts );
 }
 function cftg_shortcode_vehicle_quote_v2( $atts ) {
     ob_start();
