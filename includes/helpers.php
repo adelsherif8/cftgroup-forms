@@ -44,7 +44,7 @@ function cftg_design_defaults( $form_type ) {
       'overlay_color_l' => '#0a0a0a',
       'overlay_color_r' => '#0f1520',
       'overlay_opacity' => 75,
-      'accent_color'    => '#eeae00',
+      'accent_color'    => '#f7b500',
       'badge'           => 'Free Quote',
       'title'           => 'Earn Money on Your',
       'title_accent'    => 'Scrap or Used Vehicle',
@@ -61,7 +61,7 @@ function cftg_design_defaults( $form_type ) {
       'overlay_color_l'      => '#0a0a0a',
       'overlay_color_r'      => '#0f1520',
       'overlay_opacity'      => 75,
-      'accent_color'         => '#eeae00',
+      'accent_color'         => '#f7b500',
       'badge'                => 'Instant Offer',
       'title'                => 'Earn Money for Your',
       'title_accent'         => 'Scrap Metal',
@@ -79,7 +79,7 @@ function cftg_design_defaults( $form_type ) {
       'overlay_color_l' => '#0a0a0a',
       'overlay_color_r' => '#0f1520',
       'overlay_opacity' => 75,
-      'accent_color'    => '#eeae00',
+      'accent_color'    => '#f7b500',
       'badge'           => 'Free Estimate',
       'title'           => 'Get Your',
       'title_accent'    => 'Bin Dumpster Estimate',
@@ -109,6 +109,20 @@ add_action( 'init', function () {
   update_option( 'cftg_hours_8to4', 1 );
 } );
 
+/* One-time: move forms still on the old default accent (#eeae00) to the CFT
+   brand yellow (#f7b500). A colour someone picked on purpose is left alone. */
+add_action( 'init', function () {
+  if ( get_option( 'cftg_accent_brand_yellow' ) ) return;
+  foreach ( [ 'vehicle_quote', 'vehicle_quote_v2', 'scrap_metal', 'bin_estimate' ] as $ft ) {
+    $saved = get_option( "cftg_design_{$ft}" );
+    if ( is_array( $saved ) && isset( $saved['accent_color'] ) && strtolower( trim( $saved['accent_color'] ) ) === '#eeae00' ) {
+      $saved['accent_color'] = '#f7b500';
+      update_option( "cftg_design_{$ft}", $saved );
+    }
+  }
+  update_option( 'cftg_accent_brand_yellow', 1 );
+} );
+
 function cftg_get_design( $form_type ) {
   $saved = get_option( "cftg_design_{$form_type}", [] );
   $merged = wp_parse_args( $saved, cftg_design_defaults( $form_type ) );
@@ -123,7 +137,7 @@ function cftg_get_design( $form_type ) {
 /* ── Build inline style strings for a section ── */
 function cftg_section_styles( $form_type ) {
   $d       = cftg_get_design( $form_type );
-  $accent  = sanitize_hex_color( $d['accent_color'] ) ?: '#eeae00';
+  $accent  = sanitize_hex_color( $d['accent_color'] ) ?: '#f7b500';
   $acc_l   = cftg_lighten_hex( $accent, 20 );
   $acc_dim = cftg_hex_to_rgba( $accent, 0.10 );
   $acc_soft= cftg_hex_to_rgba( $accent, 0.08 );

@@ -48,7 +48,7 @@ function cftg_handle_save_settings() {
         'overlay_color_l'      => sanitize_hex_color( $v['overlay_color_l'] ?? '#0a0a0a' ) ?: '#0a0a0a',
         'overlay_color_r'      => sanitize_hex_color( $v['overlay_color_r'] ?? '#0f1520' ) ?: '#0f1520',
         'overlay_opacity'      => max( 0, min( 100, intval( $v['overlay_opacity'] ?? 75 ) ) ),
-        'accent_color'         => sanitize_hex_color( $v['accent_color'] ?? '#eeae00' ) ?: '#eeae00',
+        'accent_color'         => sanitize_hex_color( $v['accent_color'] ?? '#f7b500' ) ?: '#f7b500',
         'badge'                => sanitize_text_field( $v['badge'] ?? '' ),
         'title'                => sanitize_text_field( $v['title'] ?? '' ),
         'title_accent'         => sanitize_text_field( $v['title_accent'] ?? '' ),
